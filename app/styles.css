@@ -552,6 +552,11 @@ main {
   display: none;
 }
 
+.lynch-status {
+  margin: 0.5rem 0;
+  font-size: 0.875rem;
+}
+
 .inline-mobile-lynch-preview {
   display: block;
   margin: 0 0 14px;

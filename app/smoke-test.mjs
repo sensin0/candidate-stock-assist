@@ -89,6 +89,9 @@ vm.runInContext(
   ${generatedFinancialConfirmation}
   ${generatedFinancialScreening}
   ${code}
+  window.LYNCH_MONTHLY_PRICES = { TEST: [["2025-01", 100], ["2025-02", 115], ["2025-04", 120]] };
+  const datedLynch = renderLynchChart({ code: "TEST", name: "テスト", price: 999, pbrLow: 0.64, pbrHigh: 1.53 });
+  const missingLynch = renderLynchChart({ code: "NONE", name: "テスト", price: 999, history: [1, 2, 3, 4] });
   document.getElementById("rankingSelect").value = "today";
   selectTopRankingItem();
   renderRanking();
@@ -175,6 +178,8 @@ vm.runInContext(
     report: document.getElementById("morningReport").value,
     chart: stockDetailChart || normalChart,
     lynchChart: stockDetailLynchChart || normalLynchChart,
+    datedLynch,
+    missingLynch,
     inlineLynchPreview,
     lifecycle: stockDetailLifecycle || normalLifecycle,
     buyTimingAlert: normalBuyTimingAlert,
@@ -245,8 +250,14 @@ if (!result.lifecycle.includes("買いから売りまで")) {
 if (!result.lynchChart.includes("資産価値チャート") && !result.lynchChart.includes("リンチ・チャート")) {
   failures.push("資産価値チャートが生成されていません");
 }
-if (!/\d{4}\/\d{2}/.test(result.lynchChart)) {
-  failures.push("リンチ・チャートに日付ラベルがありません");
+if (!result.datedLynch.includes("2025/01") || !result.datedLynch.includes("2025/04")
+    || result.datedLynch.includes("2025/03") || result.datedLynch.includes("999円")
+    || (result.datedLynch.match(/<path d="[^"]*M [^"]*M /g)?.length ?? 0) !== 1) {
+  failures.push("リンチ・チャートが取得月・欠損月を正しく表示していません");
+}
+if (!result.datedLynch.includes("PBR上下限：未検証") || result.datedLynch.includes("売り上限目安")
+    || !result.missingLynch.includes("月次株価履歴なし") || result.missingLynch.includes("<svg")) {
+  failures.push("リンチ・チャートに未検証の上下限か代用の株価履歴が表示されています");
 }
 if (!result.inlineLynchPreview.includes("inline-mobile-lynch-preview") || !result.inlineLynchPreview.includes("リンチ・チャート")) {
   failures.push("選択銘柄直下のリンチ・チャートプレビューが生成されていません");
@@ -303,7 +314,7 @@ if (!result.hiddenGemDetailAlert.includes("未発掘候補アシスト")) {
 if (!result.researchDetailTitle || !result.researchDetailChart.includes("価格バックテストの見え方")) {
   failures.push("広域候補の詳細が生成されていません");
 }
-if (!result.researchLynchChart.includes("推定チャート準備中") && !result.researchLynchChart.includes("資産価値チャート")) {
+if (!result.researchLynchChart.includes("PBR上下限：未検証")) {
   failures.push("広域候補の資産価値チャートまたは案内が生成されていません");
 }
 if (!result.expansionDetailTitle || !result.expansionDetailChart.includes("推定ラインで仮表示中")) {

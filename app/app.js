@@ -1395,6 +1395,7 @@ function renderInlineStockSummary(stock) {
   ].slice(0, 4);
   return `
     <div class="inline-selected-summary">
+      <p class="lynch-status">下記の売買目安は暫定値です。過去のPBR帯で検証した価格ではありません。</p>
       <div class="inline-summary-grid">
         ${stats.map(([label, value]) => `
           <div class="inline-summary-cell">
@@ -2771,7 +2772,7 @@ function renderProfitPlan(stock) {
         <strong>売却目安の見る順番</strong>
         <span>撤退引き上げ ${yen(plan.raiseStopTo)}</span>
       </div>
-      <p class="profit-plan-guide">主判断はPBR/修正PBRです。PERは参考値に分け、実際の売却は 1 → 2 → 3 の順に判断します。</p>
+      <p class="profit-plan-guide">下記は暫定の試算です。過去のPBR帯で検証した売却水準ではありません。</p>
       <div class="profit-plan-grid">
         ${rows.map(([label, value, note]) => `
           <div class="profit-plan-step">
@@ -2898,7 +2899,7 @@ function renderExpansionChart(item) {
 }
 
 function renderExpansionLynchPlaceholder(item) {
-  return renderLynchChart(stockFromResearchItem(item) ?? fallbackResearchStock(item));
+  return renderLynchChart(item);
 }
 
 function renderExpansionMetrics(item) {
@@ -3020,7 +3021,7 @@ function renderChart(stock) {
         <text x="12" y="20" class="callout" fill="${calloutColor}">${assistText}</text>
         <text x="12" y="38" font-size="12" fill="#65706b">${stock.assist.reasons[0] ?? ""}</text>
       </g>
-      <text x="${pad.left}" y="${buyY - 8}" font-size="12" fill="#1f8a55">ここで買い候補 ${yen(stock.buyLine)}</text>
+      <text x="${pad.left}" y="${buyY - 8}" font-size="12" fill="#1f8a55">暫定の買い目安 ${yen(stock.buyLine)}</text>
       <text x="${pad.left}" y="${sellGuideY - 8}" font-size="12" fill="#c44536">1. 一部売り ${yen(stock.sellGuidePrice)}</text>
       <text x="${width - pad.right}" y="${coreTargetY - 8}" text-anchor="end" font-size="12" fill="#8b650f">2. 基準売り ${yen(plan.coreTarget)}</text>
       <text x="${width - pad.right}" y="${runnerTargetY - 8}" text-anchor="end" font-size="12" fill="#7356a5">3. 伸ばす時 ${yen(plan.runnerTarget)}</text>
@@ -3031,157 +3032,54 @@ function renderChart(stock) {
 }
 
 function renderLynchChart(stock) {
-  const price = Number(stock.price || 0);
-  const pbr = Number(stock.pbr || stock.modifiedPbr || 0);
-  const per = Number(stock.per || 0);
-  const eps = positiveNumber(stock.chartEps) || positiveNumber(stock.eps) || (price > 0 && per > 0 ? price / per : price > 0 ? price / 12 : 0);
-  const history = normalizedPriceHistory(stock, price);
+  const history = window.LYNCH_MONTHLY_PRICES?.[String(stock.code)] ?? [];
+  const status = '<p class="lynch-status"><strong>PBR上下限：未検証</strong><br>当時の財務履歴で検証した上下限はまだありません。</p>';
+  if (!history.length) {
+    return `<div aria-label="${escapeHtml(stock.name)}のリンチ・チャート">${status}<p class="lynch-status">月次株価履歴なし</p></div>`;
+  }
 
-  const width = 880;
-  const height = 360;
-  const pad = { left: 62, right: 36, top: 38, bottom: 86 };
-  const bps = positiveNumber(stock.chartBps) || positiveNumber(stock.bps) || (price > 0 && pbr > 0 ? price / pbr : price > 0 ? price / 0.75 : 0);
-  const adjustedBps = Math.max(bps, lynchBps(stock));
-  const usesAdjustedBps = Math.abs(adjustedBps - bps) >= Math.max(1, bps * 0.03);
-  const pbrLabel = usesAdjustedBps ? "修正PBR" : "PBR";
-  const chartBasis = usesAdjustedBps ? "修正BPS×PBR" : "BPS×PBR";
-  const pbrLow = Number(stock.pbrLow || 0) > 0 ? Number(stock.pbrLow) : 0.6;
-  const pbrAvg = Number(stock.pbrAvg || 0) > 0 ? Number(stock.pbrAvg) : Math.max(pbrLow, (pbrLow + Number(stock.pbrHigh || pbrLow * 1.6)) / 2);
-  const pbrHigh = Number(stock.pbrHigh || 0) > 0 ? Number(stock.pbrHigh) : Math.max(pbrAvg * 1.35, pbrAvg + 0.25);
-  const bpsSeries = estimatedBpsSeries(history.length, adjustedBps);
-  const pbrLowSeries = bpsSeries.map((value) => value * pbrLow);
-  const pbrFairSeries = bpsSeries.map((value) => value * pbrAvg);
-  const pbrHighSeries = bpsSeries.map((value) => value * pbrHigh);
-  const lowLine = pbrLowSeries.at(-1);
-  const fairLine = pbrFairSeries.at(-1);
-  const highLine = pbrHighSeries.at(-1);
-  const values = [...history, ...pbrLowSeries, ...pbrFairSeries, ...pbrHighSeries, price];
-  const min = Math.max(1, Math.min(...values) * 0.82);
-  const max = Math.max(...values) * 1.12;
-  const x = (index) => pad.left + (index / Math.max(1, history.length - 1)) * (width - pad.left - pad.right);
-  const y = (value) => pad.top + (1 - (value - min) / (max - min)) * (height - pad.top - pad.bottom);
-  const pricePoints = history.map((value, index) => `${x(index)},${y(value)}`).join(" ");
-  const historyDates = estimatedHistoryDates(stock, history.length);
-  const dateTicks = lynchDateTicks(historyDates).map((tick) => `
-    <line x1="${x(tick.index)}" x2="${x(tick.index)}" y1="${height - pad.bottom}" y2="${height - pad.bottom + 6}" stroke="#b9c1bc" />
-    <text x="${x(tick.index)}" y="${height - pad.bottom + 22}" text-anchor="${tick.anchor}" font-size="11" fill="#65706b">${tick.label}</text>
-  `).join("");
-  const seriesPoints = (series) => series.map((value, index) => `${x(index)},${y(value)}`).join(" ");
-  const valueLine = (series, color, label, dash = "", offsetY = -7, strokeWidth = 2.4) => `
-    <polyline points="${seriesPoints(series)}" fill="none" stroke="${color}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" ${dash ? `stroke-dasharray="${dash}"` : ""} />
-    <text x="${width - pad.right - 260}" y="${y(series.at(-1)) + offsetY}" font-size="12" fill="${color}">${label} ${yen(series.at(-1))}</text>
-  `;
-  const pbrLowText = `${pbrLabel}下限 ${Math.round(pbrLow * 100) / 100}x: エントリー目安`;
-  const pbrAvgText = `${pbrLabel}標準 ${Math.round(pbrAvg * 100) / 100}x: 基準`;
-  const pbrHighText = `${pbrLabel}上限 ${Math.round(pbrHigh * 100) / 100}x: 売り上限目安`;
-  const currentPbr = adjustedBps > 0 ? price / adjustedBps : pbr;
-  const position = price <= lowLine
-    ? "資産価値では買い場"
-    : price <= fairLine
-      ? "資産価値では中立"
-      : price <= highLine
-        ? "資産価値では高め"
-        : "資産価値では高すぎ";
-  const calloutColor = price <= fairLine ? "#1f8a55" : price <= highLine ? "#b98513" : "#c44536";
+  const width = 640;
+  const height = 230;
+  const pad = { left: 72, right: 26, top: 24, bottom: 40 };
+  const bottom = height - pad.bottom;
+  const monthIndex = (month) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5));
+  const firstMonth = monthIndex(history[0][0]);
+  const monthSpan = monthIndex(history.at(-1)[0]) - firstMonth;
+  const x = (month) => pad.left + (monthSpan ? (monthIndex(month) - firstMonth) / monthSpan : 0.5) * (width - pad.left - pad.right);
+  const closes = history.map(([, close]) => close);
+  const min = Math.min(...closes) * 0.95;
+  const max = Math.max(...closes) * 1.05;
+  const y = (close) => pad.top + (max - close) / (max - min) * (bottom - pad.top);
+  const path = history.map(([month, close], index) => {
+    const connected = index > 0 && monthIndex(month) - monthIndex(history[index - 1][0]) === 1;
+    return `${connected ? "L" : "M"} ${x(month)} ${y(close)}`;
+  }).join(" ");
+  const lastIndex = history.length - 1;
+  const ticks = [...new Set([0, Math.floor(lastIndex / 2), lastIndex])].filter((index) => (
+    index === 0 || index === lastIndex || monthSpan >= 5
+  ));
 
   return `
-    <svg viewBox="0 0 ${width} ${height}" aria-label="${stock.name}のリンチ・チャート">
-      <rect x="${pad.left}" y="${pad.top}" width="${width - pad.left - pad.right}" height="${height - pad.top - pad.bottom}" fill="#ffffff" />
-      <line x1="${pad.left}" x2="${width - pad.right}" y1="${y(min * 1.08)}" y2="${y(min * 1.08)}" stroke="#edf1ed" />
-      <line x1="${pad.left}" x2="${width - pad.right}" y1="${y((min + max) / 2)}" y2="${y((min + max) / 2)}" stroke="#edf1ed" />
-      <line x1="${pad.left}" x2="${width - pad.right}" y1="${y(max * 0.92)}" y2="${y(max * 0.92)}" stroke="#edf1ed" />
-      <text x="${pad.left}" y="22" font-size="13" fill="#65706b">資産価値チャート: 株価 / ${chartBasis}</text>
-      ${valueLine(pbrHighSeries, "#c44536", pbrHighText, "8 6")}
-      ${valueLine(pbrFairSeries, "#246a9f", pbrAvgText)}
-      ${valueLine(pbrLowSeries, "#1f8a55", pbrLowText, "5 5")}
-      <polyline points="${pricePoints}" fill="none" stroke="#1d2522" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
-      <circle cx="${x(history.length - 1)}" cy="${y(price)}" r="7" fill="${calloutColor}" />
-      <line x1="${pad.left}" x2="${width - pad.right}" y1="${height - pad.bottom}" y2="${height - pad.bottom}" stroke="#d9dfdb" />
-      ${dateTicks}
-      <g transform="translate(${Math.min(x(history.length - 1) + 18, width - 270)}, ${Math.max(48, y(price) - 48)})">
-        <rect width="244" height="54" rx="8" fill="#ffffff" stroke="${calloutColor}" />
-        <text x="12" y="22" class="callout" fill="${calloutColor}">${position}</text>
-        <text x="12" y="40" font-size="12" fill="#65706b">現在${pbrLabel} ${Math.round(currentPbr * 100) / 100}倍 / BPS ${Math.round(adjustedBps)}</text>
-      </g>
-      <g transform="translate(${pad.left}, ${height - 34})">
-        <line x1="0" x2="24" y1="0" y2="0" stroke="#1d2522" stroke-width="4" />
-        <text x="32" y="4" font-size="12" fill="#65706b">株価</text>
-        <line x1="88" x2="112" y1="0" y2="0" stroke="#246a9f" stroke-width="2.4" />
-        <text x="120" y="4" font-size="12" fill="#65706b">標準</text>
-        <line x1="202" x2="226" y1="0" y2="0" stroke="#1f8a55" stroke-width="2.4" stroke-dasharray="5 5" />
-        <text x="234" y="4" font-size="12" fill="#65706b">エントリー</text>
-        <line x1="326" x2="350" y1="0" y2="0" stroke="#c44536" stroke-width="2.4" stroke-dasharray="8 6" />
-        <text x="358" y="4" font-size="12" fill="#65706b">売り上限</text>
-      </g>
-      <text x="${pad.left}" y="${height - 14}" font-size="12" fill="#65706b">${pbrLabel}ラインは現在${usesAdjustedBps ? "修正BPS" : "BPS"}からの推定です。PERは詳細の参考値に分けています。</text>
+    ${status}
+    <p class="lynch-status">月次株価（取得履歴・円）</p>
+    <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(stock.name)}のリンチ・チャート：月次株価">
+      ${[min, (min + max) / 2, max].map((value) => `
+        <line x1="${pad.left}" x2="${width - pad.right}" y1="${y(value)}" y2="${y(value)}" stroke="#edf1ed" />
+        <text x="${pad.left - 8}" y="${y(value) + 6}" text-anchor="end" font-size="16" fill="#65706b">${yen(value)}</text>
+      `).join("")}
+      <path d="${path}" fill="none" stroke="#246a9f" stroke-width="3" stroke-linejoin="round" />
+      ${history.map(([month, close]) => `
+        <circle cx="${x(month)}" cy="${y(close)}" r="3.5" fill="#246a9f">
+          <title>${month.replace("-", "/")} ${yen(close)}</title>
+        </circle>
+      `).join("")}
+      ${ticks.map((index) => {
+        const [month] = history[index];
+        const anchor = !monthSpan ? "middle" : index === 0 ? "start" : index === lastIndex ? "end" : "middle";
+        return `<text x="${x(month)}" y="${bottom + 25}" text-anchor="${anchor}" font-size="17" fill="#65706b">${month.replace("-", "/")}</text>`;
+      }).join("")}
     </svg>
   `;
-}
-
-function lynchBps(stock) {
-  const bps = Number(stock.bps || 0);
-  const modifiedAssets = Number(stock.modifiedAssets || 0);
-  const effectiveShares = Math.max(1, Number(stock.shares || 0) - Number(stock.treasuryShares || 0));
-  if (!Number.isFinite(modifiedAssets) || modifiedAssets <= 0 || effectiveShares <= 0) return bps;
-  const adjustedBps = (modifiedAssets * 1_000_000) / effectiveShares;
-  if (!Number.isFinite(adjustedBps) || adjustedBps <= 0) return bps;
-  return Math.max(bps, adjustedBps);
-}
-
-function estimatedHistoryDates(stock, overrideLength) {
-  const length = Math.max(1, overrideLength ?? stock.history?.length ?? 1);
-  const endDate = parseDateOnly(stock.priceAsOf)
-    ?? parseDateOnly(window.AUTO_STOCK_DATA?.priceFetchedAt)
-    ?? parseDateOnly(window.AUTO_STOCK_DATA?.generatedAt)
-    ?? new Date();
-  return Array.from({ length }, (_, index) => addMonths(endDate, index - (length - 1)));
-}
-
-function lynchDateTicks(dates) {
-  const lastIndex = Math.max(0, dates.length - 1);
-  const indexes = [...new Set([0, Math.floor(lastIndex / 2), lastIndex])];
-  return indexes.map((index) => ({
-    index,
-    label: formatChartDate(dates[index]),
-    anchor: index === 0 ? "start" : index === lastIndex ? "end" : "middle",
-  }));
-}
-
-function parseDateOnly(value) {
-  if (!value) return null;
-  const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!match) return null;
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function addMonths(date, months) {
-  const next = new Date(date);
-  next.setMonth(next.getMonth() + months);
-  return next;
-}
-
-function formatChartDate(date) {
-  if (!date || Number.isNaN(date.getTime())) return "";
-  return `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function estimatedEpsSeries(length, currentEps) {
-  if (length <= 1) return [currentEps];
-  const startRate = 0.88;
-  return Array.from({ length }, (_, index) => {
-    const progress = index / (length - 1);
-    return currentEps * (startRate + (1 - startRate) * progress);
-  });
-}
-
-function estimatedBpsSeries(length, currentBps) {
-  if (length <= 1) return [currentBps];
-  const startRate = 0.92;
-  return Array.from({ length }, (_, index) => {
-    const progress = index / (length - 1);
-    return currentBps * (startRate + (1 - startRate) * progress);
-  });
 }
 
 function positiveNumber(value) {
@@ -3189,84 +3087,8 @@ function positiveNumber(value) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
-function normalizedPriceHistory(stock, price) {
-  const history = Array.isArray(stock.history)
-    ? stock.history.map((value) => Number(value)).filter((value) => Number.isFinite(value) && value > 0)
-    : [];
-  if (history.length >= 4) return history;
-  const basePrice = positiveNumber(price) || positiveNumber(stock.buyLine) || positiveNumber(stock.targetPrice) || positiveNumber(stock.sellGuidePrice);
-  if (!basePrice) return [1, 1, 1, 1];
-  return [0.92, 0.96, 0.99, 1].map((rate) => Math.round(basePrice * rate));
-}
-
-function renderResearchLynch(item, type) {
-  const registered = stocks.find((stock) => String(stock.code) === String(item.code));
-  if (registered) return renderLynchChart(registered);
-  const researchStock = stockFromResearchItem(item);
-  if (researchStock) return renderLynchChart(researchStock);
-  return renderResearchLynchPlaceholder(item, type);
-}
-
-function stockFromResearchItem(item) {
-  const price = Number(item.price || item.lastClose || item.buyLine || item.targetPrice || item.sellGuidePrice || 0);
-  const pbr = Number(item.pbr || 0);
-  const per = Number(item.per || 0);
-  const bps = Number(item.chartBps || item.bps || 0) || (price > 0 && pbr > 0 ? price / pbr : price > 0 ? price / 0.75 : 0);
-  const eps = Number(item.chartEps || item.eps || 0) > 0 ? Number(item.chartEps || item.eps) : price > 0 && per > 0 ? price / per : price > 0 ? price / 12 : 0;
-  if (!price || !bps || !eps) return null;
-  const history = Array.isArray(item.history)
-    ? item.history.map((value) => Number(value)).filter((value) => Number.isFinite(value) && value > 0)
-    : [];
-  const normalizedHistory = history.length >= 4 ? history : [0.92, 0.96, 0.99, 1].map((rate) => Math.round(price * rate));
-  return {
-    code: item.code,
-    name: item.name,
-    price,
-    bps,
-    eps,
-    chartBps: bps,
-    chartEps: eps,
-    cash: Number(item.cash || 0),
-    securities: Number(item.securities || 0),
-    investmentSecurities: Number(item.investmentSecurities || 0),
-    interestDebt: Number(item.interestDebt || 0),
-    netAssets: Number(item.netAssets || 0),
-    rentalBook: Number(item.rentalBook || 0),
-    rentalMarket: Number(item.rentalMarket || 0),
-    shares: Number(item.shares || 0),
-    treasuryShares: Number(item.treasuryShares || 0),
-    history: normalizedHistory,
-    priceAsOf: window.AUTO_RESEARCH_DATA?.generatedAt,
-    perLow: 10,
-    perAvg: 16,
-    perHigh: 24,
-    pbrLow: 0.64,
-    pbrAvg: 1,
-    pbrHigh: 1.53,
-  };
-}
-
-function renderResearchLynchPlaceholder(item) {
-  return renderLynchChart(fallbackResearchStock(item));
-}
-
-function fallbackResearchStock(item) {
-  const price = positiveNumber(item.price) || positiveNumber(item.lastClose) || positiveNumber(item.buyLine) || positiveNumber(item.targetPrice) || positiveNumber(item.sellGuidePrice) || 100;
-  return {
-    code: item.code,
-    name: item.name || "推定銘柄",
-    price,
-    bps: price / 0.75,
-    eps: price / 12,
-    history: [0.92, 0.96, 0.99, 1].map((rate) => Math.round(price * rate)),
-    priceAsOf: window.AUTO_RESEARCH_DATA?.generatedAt || window.AUTO_STOCK_DATA?.generatedAt,
-    perLow: 10,
-    perAvg: 16,
-    perHigh: 24,
-    pbrLow: 0.64,
-    pbrAvg: 1,
-    pbrHigh: 1.53,
-  };
+function renderResearchLynch(item) {
+  return renderLynchChart(item);
 }
 
 function renderMorningReport() {

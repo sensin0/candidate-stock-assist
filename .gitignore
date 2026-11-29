@@ -10,6 +10,7 @@ data/*.sqlite
 data/*.sqlite-*
 reports/morning-report-*.md
 data/stock-master.generated.csv
+app/generated-lynch-price-history.js
 *_20260618.md
 source-notes*.md
 *仕様.md

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildLynchPriceHistory } from "./build-lynch-price-history.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const appDir = path.join(rootDir, "app");
@@ -21,6 +22,7 @@ for (const entry of fs.readdirSync(appDir, { withFileTypes: true })) {
     fs.copyFileSync(source, target);
   }
 }
+buildLynchPriceHistory(path.join(distAppDir, "generated-lynch-price-history.js"));
 fs.writeFileSync(
   path.join(distDir, "index.html"),
   rootIndexHtml(),
@@ -52,5 +54,6 @@ function rootIndexHtml() {
     .replaceAll('src="./generated-financial-screening.js"', 'src="./app/generated-financial-screening.js"')
     .replaceAll('src="./generated-auto-financial-followup.js"', 'src="./app/generated-auto-financial-followup.js"')
     .replaceAll('src="./app.js"', 'src="./app/app.js"')
+    .replaceAll('src="./generated-lynch-price-history.js"', 'src="./app/generated-lynch-price-history.js"')
     .replaceAll('href="../reports/', 'href="./reports/');
 }
