@@ -7,6 +7,10 @@ on:
       - main
   schedule:
     - cron: "10 22 * * *"
+  workflow_run:
+    workflows: [Lynch PBR research]
+    branches: [main]
+    types: [completed]
 
 permissions:
   contents: read
@@ -19,7 +23,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  lynch-ready:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      ready: ${{ steps.verify.outputs.ready }}
+      as_of: ${{ steps.verify.outputs.as_of }}
+      total: ${{ steps.verify.outputs.total }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Verify completed PBR analysis
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESEARCH_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESEARCH_RUN_ID/artifacts" --jq '.artifacts[] | select(.name == "lynch-pbr-analysis" and .expired == false) | .id' | grep -q '^[0-9]'; then
+            gh run download "$RESEARCH_RUN_ID" --name lynch-pbr-analysis --dir tmp/lynch-pbr
+            node scripts/notify-lynch-ranking-ready.mjs --check tmp/lynch-pbr/lynch-public-analysis.js
+          fi
+
   build:
+    needs: lynch-ready
+    if: ${{ !cancelled() && (github.event_name != 'workflow_run' || needs.lynch-ready.outputs.ready == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -57,10 +92,15 @@ jobs:
       - name: Build Pages files
         env:
           GH_TOKEN: ${{ github.token }}
+          RESEARCH_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
-          for id in $(gh run list --workflow lynch-pbr-research.yml --branch main --status success --limit 5 --json databaseId --jq '.[].databaseId'); do
-            if gh run download "$id" --name lynch-pbr-analysis --dir tmp/lynch-pbr; then break; fi
-          done
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            gh run download "$RESEARCH_RUN_ID" --name lynch-pbr-analysis --dir tmp/lynch-pbr
+          else
+            for id in $(gh run list --workflow lynch-pbr-research.yml --branch main --status success --limit 5 --json databaseId --jq '.[].databaseId'); do
+              if gh run download "$id" --name lynch-pbr-analysis --dir tmp/lynch-pbr; then break; fi
+            done
+          fi
           npm run pages:build
 
       - name: Configure Pages
@@ -79,15 +119,36 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     needs: build
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
 
+  notify-lynch:
+    needs: [lynch-ready, deploy]
+    if: github.event_name == 'workflow_run' && needs.lynch-ready.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Notify Discord that PBR ranking is live
+        run: node scripts/notify-lynch-ranking-ready.mjs
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          PAGES_URL: ${{ needs.deploy.outputs.page_url }}
+          LYNCH_AS_OF: ${{ needs.lynch-ready.outputs.as_of }}
+          LYNCH_TOTAL: ${{ needs.lynch-ready.outputs.total }}
+
   notify:
     runs-on: ubuntu-latest
     needs: deploy
-    if: github.event_name != 'push'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - name: Checkout
         uses: actions/checkout@v6
