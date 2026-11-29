@@ -32,6 +32,7 @@
     "price:validation-queue": "node scripts/build-price-validation-queue.mjs",
     "history:refresh": "node scripts/refresh-short-history.mjs",
     "history:lynch": "node scripts/build-lynch-price-history.mjs",
+    "ranking:lynch": "node scripts/build-lynch-pbr-ranking.mjs",
     "backtest:research": "node scripts/research-price-backtest.mjs",
     "backtest:universe": "node scripts/research-universe-price-backtest.mjs",
     "backtest:exit": "node scripts/research-exit-target.mjs",

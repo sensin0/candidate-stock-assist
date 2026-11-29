@@ -1,0 +1,58 @@
+name: Lynch PBR research
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: API probe or full monthly analysis
+        type: choice
+        default: probe
+        options: [probe, full]
+      as_of:
+        description: Optional cutoff YYYY-MM-DD (exclusive)
+        type: string
+      months:
+        description: Historical months for full analysis
+        type: string
+        default: '60'
+  schedule:
+    - cron: '40 2 4 * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lynch-pbr-research
+  cancel-in-progress: false
+
+jobs:
+  research:
+    if: github.event_name == 'workflow_dispatch' || vars.LYNCH_PBR_AUTO == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Calculate PBR rankings
+        env:
+          JQUANTS_API_KEY: ${{ secrets.JQUANTS_API_KEY || secrets.J_QUANTS }}
+          LYNCH_AS_OF: ${{ inputs.as_of }}
+          LYNCH_MONTHS: ${{ inputs.months || '60' }}
+          LYNCH_API_INTERVAL_MS: ${{ vars.LYNCH_API_INTERVAL_MS || '13000' }}
+          MODE: ${{ inputs.mode || 'full' }}
+        run: |
+          test -n "$JQUANTS_API_KEY" || { echo 'J-Quants API key not configured'; exit 1; }
+          if [ "$MODE" = probe ]; then
+            npm run ranking:lynch -- --probe
+          else
+            npm run ranking:lynch -- --publish-analysis
+          fi
+      - uses: actions/upload-artifact@v7
+        if: inputs.mode != 'probe'
+        with:
+          name: lynch-pbr-analysis
+          path: tmp/lynch-pbr/lynch-public-analysis.js
+          if-no-files-found: error
+          retention-days: 45

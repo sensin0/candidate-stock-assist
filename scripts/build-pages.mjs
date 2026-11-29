@@ -14,6 +14,7 @@ fs.mkdirSync(distDir, { recursive: true });
 fs.mkdirSync(distAppDir, { recursive: true });
 
 for (const entry of fs.readdirSync(appDir, { withFileTypes: true })) {
+  if (entry.name === "generated-lynch-ranking.js") continue;
   const source = path.join(appDir, entry.name);
   const target = path.join(distAppDir, entry.name);
   if (entry.isDirectory()) {
@@ -23,6 +24,10 @@ for (const entry of fs.readdirSync(appDir, { withFileTypes: true })) {
   }
 }
 buildLynchPriceHistory(path.join(distAppDir, "generated-lynch-price-history.js"));
+const lynchAnalysis = path.join(rootDir, "tmp", "lynch-pbr", "lynch-public-analysis.js");
+const lynchOutput = path.join(distAppDir, "generated-lynch-ranking.js");
+if (fs.existsSync(lynchAnalysis)) fs.copyFileSync(lynchAnalysis, lynchOutput);
+else fs.writeFileSync(lynchOutput, "window.LYNCH_PBR_RANKING = null;\n");
 fs.writeFileSync(
   path.join(distDir, "index.html"),
   rootIndexHtml(),
@@ -55,5 +60,6 @@ function rootIndexHtml() {
     .replaceAll('src="./generated-auto-financial-followup.js"', 'src="./app/generated-auto-financial-followup.js"')
     .replaceAll('src="./app.js"', 'src="./app/app.js"')
     .replaceAll('src="./generated-lynch-price-history.js"', 'src="./app/generated-lynch-price-history.js"')
+    .replaceAll('src="./generated-lynch-ranking.js"', 'src="./app/generated-lynch-ranking.js"')
     .replaceAll('href="../reports/', 'href="./reports/');
 }

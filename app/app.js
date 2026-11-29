@@ -1042,6 +1042,10 @@ function markerPosition(stock) {
 }
 
 function rankingFor(type) {
+  if (type === "lynchPbr") {
+    const query = searchQuery.trim().toLowerCase();
+    return (window.LYNCH_PBR_RANKING?.items ?? []).filter((item) => `${item.code} ${item.name}`.toLowerCase().includes(query));
+  }
   if (type === "today") return todayRankingItems();
   if (type === "expansionPreview") return filteredExpansionItems(window.AUTO_EXPANSION_PREVIEW?.items ?? []);
   if (type === "hiddenGemsDraft") return filteredExpansionItems(window.AUTO_HIDDEN_GEMS_DRAFT?.items ?? []);
@@ -1067,6 +1071,10 @@ function rankingFor(type) {
 function renderRanking() {
   const type = document.getElementById("rankingSelect").value;
   const list = rankingFor(type).slice(0, rankingLimitFor(type));
+  if (type === "lynchPbr") {
+    document.getElementById("rankingList").innerHTML = renderLynchRanking(list);
+    return;
+  }
   if (type === "today") {
     document.getElementById("rankingList").innerHTML =
       list.map((item, index) => renderTodayRankingRow(item, index)).join("") || `<p class="reason">該当なし</p>`;
@@ -1141,6 +1149,7 @@ function selectTopRankingItem(type = document.getElementById("rankingSelect")?.v
 
 function isResearchRankingType(type) {
   return [
+    "lynchPbr",
     "expansionPreview",
     "hiddenGemsDraft",
     "financialConfirmation",
@@ -2023,6 +2032,10 @@ function topReason(stock) {
 
 function renderDetail() {
   const researchItem = selectedResearch ? findResearchItem(selectedResearch.type, selectedResearch.code) : null;
+  if (!researchItem && document.getElementById("rankingSelect").value === "lynchPbr") {
+    renderLynchPbrDetail(null);
+    return;
+  }
   if (researchItem) {
     if (selectedResearch.type === "expansionPreview" || selectedResearch.type === "hiddenGemsDraft") {
       renderExpansionDetail(researchItem);
@@ -2075,6 +2088,7 @@ function qualitativeStatusLabel(stock) {
 }
 
 function findResearchItem(type, code) {
+  if (type === "lynchPbr") return window.LYNCH_PBR_RANKING?.items.find((item) => item.code === code) ?? null;
   if (type === "expansionPreview") {
     return (window.AUTO_EXPANSION_PREVIEW?.items ?? []).find((item) => item.code === code) ?? null;
   }
@@ -2133,6 +2147,10 @@ function renderExpansionDetail(item) {
 }
 
 function renderResearchDetail(item, type) {
+  if (type === "lynchPbr") {
+    renderLynchPbrDetail(item);
+    return;
+  }
   if (type === "financialConfirmation") {
     renderFinancialConfirmationDetail(item);
     return;
@@ -3029,6 +3047,54 @@ function renderChart(stock) {
       <text x="${pad.left}" y="${height - 12}" font-size="12" fill="#65706b">${timingText}</text>
     </svg>
   `;
+}
+
+function renderLynchPbrDetail(item) {
+  document.getElementById("detailAssist").textContent = item ? "PBR下限候補" : "";
+  document.getElementById("detailAssist").className = "assist-label label-research";
+  document.getElementById("detailTitle").textContent = item ? `${item.name} (${item.code})` : "PBR下限候補";
+  for (const id of ["detailBadges", "buyTimingAlert", "timingPanel", "lifecycleAssist", "tradeMeter", "chart", "reasonList", "nextActionList", "metricGrid"]) {
+    document.getElementById(id).innerHTML = "";
+  }
+  document.getElementById("lynchChart").innerHTML = item ? renderLynchPbrCandidate(item) : "";
+}
+
+function renderLynchRanking(list) {
+  const data = window.LYNCH_PBR_RANKING;
+  if (!data) return '<p class="reason">PBR履歴・会社予想の検証データ未取込</p>';
+  const result = data.test[data.rule];
+  const validation = result?.completed ? `検証期間の上位10：12か月内 ${result.hits}/${result.completed}件が上限到達（未確認${result.missing}件）` : "上位10の過去実績：検証件数不足";
+  const rule = { both: "売上・営業利益ともに増加", profitable: "営業黒字予想", roe: "ROEがプラス" }[data.rule];
+  return `<p class="reason">${escapeHtml(data.asOf)} 月末判定 ・ ${data.total}件<br>${validation}${rule ? `<br>追加条件：${rule}` : ""}</p>` + (list.map((item) => {
+    const index = data.items.indexOf(item);
+    const active = selectedResearch?.type === "lynchPbr" && selectedResearch.code === item.code;
+    const growth = [item.salesUp && "売上増予想", item.opUp && "営業増益予想"].filter(Boolean).join("・");
+    return `<article class="ranking-row research-ranking-row ${active ? "active" : ""}" data-research-type="lynchPbr" data-research-code="${escapeHtml(item.code)}">
+      <button class="ranking-main" type="button"><strong>${index + 1}. ${escapeHtml(item.name)}</strong> ${escapeHtml(item.code)}</button>
+      <p class="reason">${growth} ・ 下限 ${yen(item.lowYen)} / 上限 ${yen(item.highYen)}</p>
+    </article>${active ? renderInlineMobileLynchPreview(renderLynchPbrCandidate(item), `${item.name}のPBR帯`) : ""}`;
+  }).join("") || '<p class="reason">該当なし</p>');
+}
+
+function renderLynchPbrCandidate(item) {
+  const result = item.trackRecord;
+  const historical = result.completed ? `同銘柄の過去シグナル：上限到達 ${result.hits}/${result.completed}件（未確認${result.missing}件）` : "同銘柄の上限到達実績：検証件数なし";
+  const summary = `<p class="lynch-status"><strong>下限 ${yen(item.lowYen)} / 上限 ${yen(item.highYen)}</strong><br>PBR ${times(item.low)} 〜 ${times(item.high)}（過去${item.samples}か月分）<br>${historical}</p>`;
+  if (!item.lines?.length) return summary;
+  const width = 640;
+  const height = 240;
+  const months = item.lines.map(([date]) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)));
+  const values = item.lines.flatMap(([, ...row]) => row);
+  const min = Math.min(...values) * 0.95;
+  const max = Math.max(...values) * 1.05;
+  const x = (index) => 30 + (months[index] - months[0]) / Math.max(1, months.at(-1) - months[0]) * 580;
+  const y = (value) => 18 + (max - value) / (max - min) * 190;
+  return `${summary}<p class="lynch-status">黒：株価 / 緑：下限 / 青：基準 / 赤：上限</p>
+    <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(item.name)}の株価とPBR帯">
+      ${["#1d2522", "#24835d", "#246a9f", "#b44736"].map((color, series) => `<path d="${item.lines.map((point, index) => `${index > 0 && months[index] - months[index - 1] === 1 ? "L" : "M"} ${x(index)} ${y(point[series + 1])}`).join(" ")}" stroke="${color}" stroke-width="3" fill="none" />`).join("")}
+      <text x="30" y="232" font-size="18">${escapeHtml(item.lines[0][0].slice(0, 7))}</text>
+      <text x="610" y="232" text-anchor="end" font-size="18">${escapeHtml(item.lines.at(-1)[0].slice(0, 7))}</text>
+    </svg>`;
 }
 
 function renderLynchChart(stock) {
