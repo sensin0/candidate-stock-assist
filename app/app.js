@@ -3065,7 +3065,7 @@ function renderLynchRanking(list) {
   const result = data.test[data.rule];
   const validation = result?.completed ? `検証期間の上位10：12か月内 ${result.hits}/${result.completed}件が上限到達（未確認${result.missing}件）` : "上位10の過去実績：検証件数不足";
   const rule = { both: "売上・営業利益ともに増加", profitable: "営業黒字予想", roe: "ROEがプラス" }[data.rule];
-  return `<p class="reason">${escapeHtml(data.asOf)} 月末判定 ・ ${data.total}件<br>${validation}${rule ? `<br>追加条件：${rule}` : ""}</p>` + (list.map((item) => {
+  return `<p class="reason">${escapeHtml(data.asOf)} 月末判定 ・ ${data.total}件<br>${validation}${rule ? `<br>追加条件：${rule}` : ""}</p>` + renderLynchTiming(data.timing) + (list.map((item) => {
     const index = data.items.indexOf(item);
     const active = selectedResearch?.type === "lynchPbr" && selectedResearch.code === item.code;
     const growth = [item.salesUp && "売上増予想", item.opUp && "営業増益予想"].filter(Boolean).join("・");
@@ -3076,10 +3076,39 @@ function renderLynchRanking(list) {
   }).join("") || '<p class="reason">該当なし</p>');
 }
 
+const lynchEntryLabels = { nextOpen: "翌営業日寄り", rebound: "翌月末の反発確認", reclaim: "2か月以内の下限回復" };
+const lynchExitLabels = { target: "上限・期限のみ", broken: "増収増益の前提崩れで撤退", downRevision: "下方修正・決算未達でも撤退" };
+
+function lynchTimingLabel(id) {
+  const [entry, exit] = id.split(":");
+  return `${lynchEntryLabels[entry]} / ${lynchExitLabels[exit]}`;
+}
+
+function renderLynchTiming(timing) {
+  if (!timing) return '<p class="reason">エントリー・撤退ルールの成績：未集計</p>';
+  const rows = Object.entries(timing.test ?? {});
+  const available = rows.some(([, row]) => row.fills);
+  const selected = timing.adopted ? `検証採用：${lynchTimingLabel(timing.adopted)}` : "基準を上回るルールは未確認";
+  const percent = (value) => value == null ? "—" : pct(value * 100);
+  return `<details class="lynch-timing-results"><summary>売買タイミングの過去検証</summary>
+    <p class="reason">${available ? selected : "売買結果を比較できる件数なし"}</p>
+    ${available ? `<ul>${rows.map(([id, row]) => `<li><strong>${lynchTimingLabel(id)}</strong><br>
+    候補1件あたり ${percent(row.netPerSignal)} ・ 勝率 ${percent(row.winRate)} ・ 月末ベースの平均下振れ幅 ${percent(row.avgDownside)}<br>
+    約定 ${row.fills} / 見送り ${row.skipped} / 未確認 ${row.missing}（全${row.signals}件）</li>`).join("")}</ul>` : ""}
+  </details>`;
+}
+
 function renderLynchPbrCandidate(item) {
   const result = item.trackRecord;
   const historical = result.completed ? `同銘柄の過去シグナル：上限到達 ${result.hits}/${result.completed}件（未確認${result.missing}件）` : "同銘柄の上限到達実績：検証件数なし";
-  const summary = `<p class="lynch-status"><strong>下限 ${yen(item.lowYen)} / 上限 ${yen(item.highYen)}</strong><br>PBR ${times(item.low)} 〜 ${times(item.high)}（過去${item.samples}か月分）<br>${historical}</p>`;
+  const update = { up: "上方修正：追い買いせず、下限と財務を再確認", down: "下方修正：新規は見送り、保有中なら撤退条件を再確認", unconfirmed: "修正内容が確認できないため、新規判断は保留" }[item.forecastChange];
+  const summary = `<p class="lynch-status"><strong>下限 ${yen(item.lowYen)} / 上限 ${yen(item.highYen)}</strong><br>PBR ${times(item.low)} 〜 ${times(item.high)}（過去${item.samples}か月分）<br>${historical}${update ? `<br>${update}` : ""}</p>
+    <details class="lynch-timing-results"><summary>業績予想が変わったとき</summary><ul>
+      <li>前期超えの前提が消えた：新規は見送り。保有中は撤退を検討。</li>
+      <li>下方修正または通期実績が予想未達：新規は保留。前期超えが残るか確認。</li>
+      <li>上方修正：追い買いはせず、買い水準を再確認。</li>
+      <li>数値未確認：撤回や下方修正と断定しない。</li>
+    </ul></details>`;
   if (!item.lines?.length) return summary;
   const width = 640;
   const height = 240;

@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 import { parseCsvRecords } from "./csv-utils.mjs";
-import { analyzeLynch, monthNumber, num, pbrBand } from "./lynch-pbr-core.mjs";
+import { analyzeLynch, forecastComparison, monthNumber, num, pbrBand } from "./lynch-pbr-core.mjs";
+import { analyzeTiming, forecastRisk } from "./lynch-pbr-timing.mjs";
 
 const env = process.env;
 const key = env.JQUANTS_API_KEY || env.J_QUANTS;
@@ -58,6 +59,20 @@ async function get(endpoint, params, ttl = Infinity) {
 
 function dateString(ms) { return new Date(ms).toISOString().slice(0, 10); }
 
+async function nextTradingOpens(date) {
+  const midnight = Date.parse(date);
+  for (let offset = 1; offset <= 10; offset++) {
+    const candidate = new Date(midnight + offset * day);
+    const next = dateString(candidate);
+    if (next >= end) break;
+    if ([0, 6].includes(candidate.getUTCDay())) continue;
+    const bars = await get("equities/bars/daily", { date: next }, 7 * day);
+    if (!bars.some((row) => num(row.Vo) > 0)) continue;
+    return new Map(bars.filter((row) => num(row.Vo) > 0).map((row) => [row.Code, num(row.AdjO)]));
+  }
+  return new Map();
+}
+
 async function run() {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(end) || !Number.isFinite(Date.parse(end)) || end > today
       || !Number.isInteger(months) || months < 1 || months > 240 || !Number.isFinite(spacing) || spacing < 150) {
@@ -82,6 +97,7 @@ async function run() {
     }
     if (!valuation?.length || monthNumber(date) !== month) throw new Error(`No month-end valuation for month ending near ${date}`);
     const bars = new Map((await get("equities/bars/daily", { date }, 7 * day)).map((row) => [row.Code, row]));
+    const nextOpens = probe ? new Map() : await nextTradingOpens(date);
     let joined = 0;
     for (const row of valuation) {
       if (!/^[0-9A-Z]{4}0$/.test(row.Code) || row.Date !== date) continue;
@@ -92,7 +108,7 @@ async function run() {
       if (!(bps > 0 && pbr > 0 && close > 0 && num(bar?.Vo) > 0)) continue;
       const code = row.Code.slice(0, 4);
       if (!histories.has(code)) histories.set(code, []);
-      histories.get(code).push({ date, bps, pbr, close, adjusted: num(bar.AdjC), roe: num(row.ROE) });
+      histories.get(code).push({ date, bps, pbr, close, adjusted: num(bar.AdjC), nextOpen: nextOpens.get(row.Code), roe: num(row.ROE) });
       joined++;
     }
     if (!joined) throw new Error(`No matching traded equities on ${date}`);
@@ -121,15 +137,19 @@ async function run() {
   }
   const names = new Map(parseCsvRecords(fs.readFileSync(new URL("../data/listed-universe.csv", import.meta.url), "utf8")).map((row) => [row.code, row.name]));
   const result = analyzeLynch(histories, financial, latestCompleted);
+  const timing = analyzeTiming(result.timingSamples, histories, financial);
   const derived = {
-    asOf, coverage: result.coverage, historicalBase: result.historicalBase, train: result.train, test: result.test,
+    asOf, coverage: result.coverage, historicalBase: result.historicalBase, train: result.train, test: result.test, timing,
     rule: result.rule, challenger: result.challenger, testStart: result.testStart, total: result.today.length,
     items: result.today.slice(0, 10).map((item) => {
       const points = histories.get(item.code);
       const last = points.at(-1);
       const base = last.adjusted > 0 ? last.close / last.adjusted : null;
+      const disclosures = financial.get(item.code);
+      const previous = forecastComparison(disclosures, item.forecastDate);
       return { code: item.code, name: names.get(item.code) || item.code, date: item.date,
         lowYen: item.lowYen, highYen: item.highYen, salesUp: item.salesUp, opUp: item.opUp, forecastDate: item.forecastDate,
+        forecastChange: previous && previous.end === item.forecast.end ? forecastRisk(previous, item.forecast, disclosures, item.date) : "unchanged",
         low: item.band.low, mid: item.band.mid, high: item.band.high, samples: item.band.samples, trackRecord: item.trackRecord,
         ...(!publish && base ? { lines: points.filter((point) => point.adjusted > 0).slice(-36).map((point) => {
           const factor = point.adjusted * base / point.close;
@@ -140,5 +160,5 @@ async function run() {
   };
   const dest = publish ? new URL("lynch-public-analysis.js", cache) : output;
   fs.writeFileSync(dest, `window.LYNCH_PBR_RANKING = ${JSON.stringify(derived)};\n`);
-  console.log(JSON.stringify({ asOf, coverage: derived.coverage, historicalBase: derived.historicalBase, test: derived.test, rule: derived.rule, total: derived.total }));
+  console.log(JSON.stringify({ asOf, coverage: derived.coverage, historicalBase: derived.historicalBase, test: derived.test, rule: derived.rule, total: derived.total, timing }));
 }

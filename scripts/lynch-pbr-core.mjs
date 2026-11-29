@@ -68,7 +68,8 @@ export function forecastComparison(disclosures, date) {
   if (!latest) return null;
   const actual = actuals.get(latest.basis);
   const compare = (value, prior) => value == null || prior == null ? null : value > prior;
-  return { salesUp: compare(latest.sales, actual.sales), opUp: compare(latest.op, actual.op), opPositive: latest.op == null ? null : latest.op > 0, forecastDate: latest.date };
+  return { salesUp: compare(latest.sales, actual.sales), opUp: compare(latest.op, actual.op), opPositive: latest.op == null ? null : latest.op > 0, forecastDate: latest.date,
+    sales: latest.sales, op: latest.op, priorSales: actual.sales, priorOp: actual.op, end: latest.end, basis: latest.basis };
 }
 
 export function analyzeLynch(histories, disclosures, latestMonth) {
@@ -93,7 +94,7 @@ export function analyzeLynch(histories, disclosures, latestMonth) {
       const returnAtHit = hit && point.adjusted > 0 && future[hitAt].adjusted > 0 ? future[hitAt].adjusted / point.adjusted - 1 : null;
       entries.push({ code, month, band, date: point.date, distance: point.pbr / band.low,
         lowYen: Math.round(band.low * point.bps), highYen: Math.round(band.high * point.bps),
-        ...forecast, roePositive: point.roe > 0, hit, returnAtHit, hitMonth: hit ? hitAt + 1 : null });
+        ...forecast, forecast, roePositive: point.roe > 0, hit, returnAtHit, hitMonth: hit ? hitAt + 1 : null });
     }
   }
   const startMonths = [...new Set(entries.filter((item) => item.month <= latestMonth - HORIZON).map((item) => item.month))].sort((a, b) => a - b);
@@ -114,7 +115,8 @@ export function analyzeLynch(histories, disclosures, latestMonth) {
     trackRecord: stats(entries.filter((prior) => prior.code === item.code && prior.month <= latestMonth - HORIZON)),
   }));
   return { coverage, train, test, rule, challenger: challenger ?? null, testStart: Number.isFinite(testStart) ? testStart : null,
-    historicalBase: stats(topByMonth(entries.filter((item) => item.month <= latestMonth - HORIZON), "base")), today };
+    historicalBase: stats(topByMonth(entries.filter((item) => item.month <= latestMonth - HORIZON), "base")),
+    timingSamples: { train: topByMonth(training, "base"), test: topByMonth(holdout, "base") }, today };
 }
 
 const supported = (summary) => summary.completed >= 30 && summary.stocks >= 20 && summary.months >= 4;

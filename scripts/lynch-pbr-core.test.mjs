@@ -14,9 +14,11 @@ test("uses comparable full-year actuals and forecasts available before the signa
   assert.equal(forecastComparison([annual], "2024-05-10"), null);
   assert.deepEqual(forecastComparison([annual, revision], "2024-08-10"), {
     salesUp: false, opUp: true, opPositive: false, forecastDate: annual.DiscDate,
+    sales: 90, op: -5, priorSales: 100, priorOp: -10, end: "2025-03-31", basis: "Consolidated_JP",
   });
   assert.deepEqual(forecastComparison([annual, revision], "2024-08-12"), {
     salesUp: true, opUp: null, opPositive: null, forecastDate: revision.DiscDate,
+    sales: 110, op: null, priorSales: 100, priorOp: -10, end: "2025-03-31", basis: "Consolidated_JP",
   });
   assert.equal(forecastComparison([fullYear(2024, { NxtFYEn: "2024-12-31" })], "2024-08-12"), null);
 });
