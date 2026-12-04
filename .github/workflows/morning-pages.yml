@@ -128,7 +128,9 @@ jobs:
 
   notify-lynch:
     needs: [lynch-ready, deploy]
-    if: github.event_name == 'workflow_run' && needs.lynch-ready.outputs.ready == 'true'
+    if: >-
+      vars.DISCORD_NOTIFICATIONS_PAUSED != 'true' &&
+      github.event_name == 'workflow_run' && needs.lynch-ready.outputs.ready == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -148,7 +150,9 @@ jobs:
   notify:
     runs-on: ubuntu-latest
     needs: deploy
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: >-
+      vars.DISCORD_NOTIFICATIONS_PAUSED != 'true' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     steps:
       - name: Checkout
         uses: actions/checkout@v6
